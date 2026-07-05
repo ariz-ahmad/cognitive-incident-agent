@@ -1,0 +1,27 @@
+[
+  {
+    "id": "contradiction",
+    "query": "Our deployment pipeline's API fails intermittently, but only during high-traffic periods. We already tried increasing the timeout thresholds from 5s to 30s and it did not fix the issue. What is going on?",
+    "answer": "It\u2019s likely **connection pool exhaustion**, not a slow API.\n\nUnder high traffic, all client connections are in use, so new requests **wait in a queue** for a free connection. They then hit the request timeout while waiting, which looks like a timeout issue but isn\u2019t fixed by increasing 5s \u2192 30s.\n\n**Recommended fix:** increase the HTTP client connection pool size (e.g. 10 \u2192 50) and add a metric for **pool wait time** to confirm this in the future."
+  },
+  {
+    "id": "ambiguous",
+    "query": "Users say the app is slow. What should we check?",
+    "answer": "Check for **connection pool exhaustion / queueing under load**.\n\nIf the app is only slow during busy periods, a timeout may be caused by requests **waiting for a free connection** rather than the server responding slowly.  \n**What to check:**\n- Connection pool saturation\n- Pool-wait time / queue depth\n- Concurrent request spikes\n\n**Recommended fix:** increase the connection pool size and add a pool-wait-time metric so you can tell \u201cwaiting for a connection\u201d from \u201cwaiting on a slow response.\u201d"
+  },
+  {
+    "id": "compositional",
+    "query": "After our last failover, we saw a wave of connection errors that got much worse than the failover itself should have caused. What's likely happening?",
+    "answer": "Likely client-side DNS caching: apps are still using the old endpoint/IP after failover, so connection errors spike far beyond the failover itself.\n\nRecommended fix:\n- Set the client DNS cache TTL to **not exceed** the DNS record TTL.\n- Add a **re-resolve on connection failure** fallback.\n- If possible, verify clients are using the new IP immediately after failover.\n\n"
+  },
+  {
+    "id": "simple_lookup",
+    "query": "What connection pool size should we use, and how do we know if it's too small?",
+    "answer": "Use a pool size large enough that requests aren\u2019t queuing for a connection under normal peak load. In the incident KB, the pool was too small at 10; increasing it to 50 fixed the issue.\n\nHow to tell it\u2019s too small:\n- Timeouts happen only under high traffic\n- Increasing request timeout doesn\u2019t help\n- You see requests waiting for a free connection\n- Pool-wait-time increases or saturates\n\nRecommended fix:\n- Increase the connection pool size\n- Add/monitor a pool-wait-time metric so you can distinguish \u201cwaiting for a connection\u201d from \u201cwaiting on a slow server\u201d"
+  },
+  {
+    "id": "out_of_kb",
+    "query": "Our etcd cluster is losing quorum during rolling upgrades of the Kubernetes control plane. What's the fix?",
+    "answer": "Don\u2019t upgrade **all control-plane nodes at once**.\n\n**Fix:** do **one control-plane node at a time**, and ensure etcd always has a **strict quorum** (typically 3 or 5 members total). If you\u2019re using stacked etcd, never drain/reboot enough control-plane nodes simultaneously to drop below quorum.\n\nRecommended:\n- Upgrade **one** API server/controller-manager/scheduler node\n- Wait for it to return healthy\n- Verify etcd cluster health/quorum\n- Move to the next node\n\nIf quorum loss still happens, the safer pattern is to move etcd to a **dedicated external etcd cluster** or make the etcd membership odd-sized and highly available."
+  }
+]
