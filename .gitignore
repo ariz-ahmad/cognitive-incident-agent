@@ -7,3 +7,7 @@ venv/
 # Mutable cross-run memory state, not source -- regenerates as the agent runs.
 memory_store.jsonl
 .DS_Store
+dist/
+build/
+*.egg-info/
+.pytest_cache/

@@ -17,6 +17,7 @@ from modules.execution import execution_agent
 from modules.memory import memory_agent, memory_server
 from modules.perception import perception_agent
 from modules.planning import planning_agent
+from retrieval_client import make_retrieval_server
 from workspace import AttentionSignal, CognitiveWorkspace, StrategyType
 
 load_dotenv()
@@ -190,7 +191,7 @@ async def synthesize_answer(workspace: CognitiveWorkspace) -> str:
 
 async def record_experience(workspace: CognitiveWorkspace):
     summary = (
-        f"Record this completed incident. Query: {workspace.raw_query}. "
+        f"Record this completed question. Query: {workspace.raw_query}. "
         f"Task type: {workspace.task_type.value}. "
         f"Strategy used: {workspace.current_strategy.value}. "
         f"Final confidence: {workspace.confidence:.2f}. "
@@ -212,7 +213,9 @@ async def run_cognitive_agent(
 ) -> dict:
     workspace = CognitiveWorkspace(raw_query=query)
 
-    async with memory_server:
+    async with memory_server, make_retrieval_server() as retrieval_server:
+        bound_execution_agent = execution_agent.clone(mcp_servers=[retrieval_server])
+
         for i in range(max_iterations):
             workspace.iteration_count = i
             print(f"\n=== Iteration {i + 1}/{max_iterations} ===")
@@ -262,7 +265,7 @@ async def run_cognitive_agent(
                     workspace.active_signal = AttentionSignal.NONE
 
                 elif next_module == "EXECUTE":
-                    result = await Runner.run(execution_agent, input=format_execution_input(workspace))
+                    result = await Runner.run(bound_execution_agent, input=format_execution_input(workspace))
                     update_workspace_execution(workspace, result)
 
                 elif next_module == "EVALUATE":

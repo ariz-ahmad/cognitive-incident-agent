@@ -1,120 +1,167 @@
-# Cognitive Incident-Response Agent
+# Cognitive SDK Advisor
 
-A modular cognitive architecture (perception, planning, execution, evaluation,
-attention, memory) with metacognitive safeguards (confidence gating, stagnation
-detection, knowledge-boundary awareness), benchmarked against a flat ReAct
-baseline on the same incident-diagnosis queries.
+[![CI](https://github.com/ariz-ahmad/cognitive-sdk-advisor/actions/workflows/ci.yml/badge.svg)](https://github.com/ariz-ahmad/cognitive-sdk-advisor/actions/workflows/ci.yml)
 
-## Domain
+A modular cognitive agent (perception, planning, execution, evaluation,
+attention, memory) with metacognitive safeguards, benchmarked against **four**
+classical reasoning patterns on real, verified questions about the OpenAI
+Agents SDK — not a toy domain, and not a rigged comparison.
 
-An internal incident/runbook knowledge base (`kb/`, 6 markdown docs I wrote)
-covering 5 real-shaped incidents (timeout misconfiguration, connection-pool
-exhaustion, thundering herd, DNS caching after failover, retry storms) plus a
-diagnostic runbook. The docs are deliberately interconnected: incident 002
-explicitly states that the "obvious" fix from incident 001 (raise the timeout)
-does *not* work for a load-correlated failure, and the compositional test case
-requires combining two separate incidents (004 + 005) into one answer.
+## What this actually is, plainly
 
-## Architecture
+Most agents are "flat": one prompt says "think step by step, use tools if
+needed," and the model does that as one undifferentiated block of reasoning.
+This project instead breaks reasoning into explicit stages — understand the
+question, make a plan, go investigate, judge whether that investigation was
+actually good, decide what to do next, remember it for later — with simple
+*code* (not another LLM call) routing between stages. It's then benchmarked
+against four different flat reasoning patterns to find out, honestly,
+whether the extra structure earns its complexity.
 
-- `workspace.py` — `CognitiveWorkspace` state model, ported from
-  `ch10/01_cognitive_workspace.py`.
-- `modules/perception.py`, `planning.py`, `execution.py`, `evaluation.py` — the
-  four LLM modules, each built and isolation-tested individually (see below)
-  before assembly, ported from `ch10/02`-`05`.
-- `modules/attention.py` — pure-code router, ported from `ch10/06`, **with a
-  real bug fixed** (see "Bugs found by actually running this," below).
-- `modules/memory.py` — long-term memory via the *real*
-  `@modelcontextprotocol/server-memory` knowledge-graph MCP server (the book's
-  own `08_cognitive_loop.py` stubs this out as "no MCP memory server in
-  standalone mode"; this project wires the genuine thing).
-- `metacognition.py` — confidence gate, stagnation detector, knowledge-boundary
-  assessment, ported from `ch10/10`-`12`.
-- `cognitive_agent.py` — the full assembled loop.
-- `baseline_agent.py` — flat ReAct agent (ch05 pattern) with one deliberately
-  naive top-1-match retrieval tool over the same KB.
+## How this connects to Project A
 
-## Corpus/tool honesty note
+This agent's "go investigate" stage doesn't have its own private knowledge
+base. It connects, at runtime, to **Project A's retrieval MCP server**
+([agents-sdk-rag-assistant](https://github.com/ariz-ahmad/agents-sdk-rag-assistant))
+over the same protocol any MCP client would use — the same server that
+project answers questions with directly. See `retrieval_client.py`.
 
-Like project 5, the book's search/memory examples reference
-`@anthropic/brave-search-mcp`, which doesn't exist on npm. The execution
-module here uses the internal KB (top-k, not top-1) plus OpenAI's
-`WebSearchTool()` as an honest fallback, with explicit instructions to report
-"nothing found" rather than fill gaps with unsourced parametric knowledge.
+## Every concept here, explained
 
-## Isolation testing (before assembly)
+- **Four reasoning patterns (ch. 5)**, all adapted from the book's toy
+  time-travel-math examples to answer real SDK questions instead:
+  - **Chain-of-Thought (CoT)** — reason in plain text, no tools, one shot.
+    The one baseline with *no* retrieval access, since that's the actual
+    definition of the pattern.
+  - **ReAct** — reason, use the retrieval tool, observe the result, repeat.
+  - **Tree-of-Thought (ToT)** — a generator agent proposes a few different
+    approaches, an evaluator judges which is promising, the best one gets
+    expanded into a final answer.
+  - **Reflexion** — a solver answers, a critic reviews the answer for
+    vagueness/inconsistency, and the solver retries with that feedback, up
+    to a fixed number of attempts.
+- **The cognitive loop (ch. 10)** — perception (classify the task), planning
+  (choose a strategy), execution (actually search), evaluation (judge the
+  finding's quality and decide whether to continue), attention (pure code,
+  no LLM call, routes to the next stage), memory (persists lessons across
+  runs via a real MCP knowledge-graph server).
+- **Metacognition (ch. 10)** — three pure-code checks layered on top:
+  confidence gating (never present below a hard threshold), stagnation
+  detection (notice when two findings say the same thing or confidence
+  hasn't moved), and knowledge-boundary awareness (is this actually
+  supported by evidence, or are we guessing).
+- **Planning and state (ch. 9)** — the workspace tracks a running plan
+  (sub-goals still to investigate) and accumulated findings across
+  iterations, so the agent doesn't repeat the same search five times.
+- **MCP (ch. 3), twice over** — as a client to Project A's retrieval server,
+  and as a client to a real `@modelcontextprotocol/server-memory`
+  knowledge-graph server for cross-run memory (not stubbed out, unlike the
+  book's own standalone demo).
 
-Each module was tested standalone against all 5 eval queries before wiring
-anything together, per the project's own step-by-step build order:
+## Real bugs found by running the full assembled loop
 
-- **Perception**: first pass misclassified the `simple_lookup` query as
-  `ambiguous` — its definition of "ambiguous" was broad enough to cover almost
-  any real engineering question ("depends on traffic patterns..."). Tightened
-  the instructions to distinguish "lacks enough info to know what it's even
-  about" from "a complete general answer has caveats," re-verified.
-- **Planning**: correctly chose `hypothesis_test` (3 fresh hypotheses, none
-  repeating the already-failed fix) for the contradiction case, `explore` with
-  clarifying sub-goals for the ambiguous case, `decompose` with 4 sub-goals
-  spanning both real root causes for the compositional case.
-- **Execution**: correctly fell back to `WebSearchTool` for the out-of-KB
-  case and returned real, properly-cited external sources rather than
-  fabricating — explicitly noting "no internal incident docs matched."
-- **Memory**: first attempt at retrieval silently returned no hits. Traced it
-  to the actual `@modelcontextprotocol/server-memory` source
-  (`searchNodes` does exact substring matching on a *single* query string, not
-  fuzzy/multi-term search) and fixed the module's instructions to call it once
-  per keyword instead of one long natural-language phrase. Re-verified
-  end-to-end (record → retrieve).
-
-## Bugs found by actually running the full loop (not just isolated modules)
-
-Every module passed in isolation. Assembling them and running multi-iteration
-queries end-to-end surfaced two real, non-obvious bugs in the book's own
-reference logic (`ch10/06`, `08`, `09` all share this code verbatim), plus one
-in my own integration:
+Every module passed in isolation. Actually running multi-iteration queries
+end to end surfaced two real bugs in the book's own reference attention-
+routing logic, plus one in this project's own integration:
 
 1. **`EVALUATE` was structurally unreachable.** The default-cycle routing
    (`if iteration_count == 0 or active_signal == NONE: return EXECUTE`)
-   collapses to "always EXECUTE" once you notice `active_signal` is reset to
-   `NONE` after almost every step. In a real run, this meant confidence never
-   updated (it's only updated in `EVALUATE`) and the agent silently piled up
-   22 near-duplicate findings while confidence sat frozen at the 0.5 default.
-   Fixed by routing off the *last step actually taken* instead
-   (`modules/attention.py`): `EXECUTE` is always followed by `EVALUATE`.
+   collapses to "always EXECUTE" once you notice `active_signal` gets reset
+   to `NONE` after almost every step. Confidence never updated (it's only
+   updated in `EVALUATE`), and findings piled up unchecked. Fixed by routing
+   off the *last step actually taken* instead (`modules/attention.py`).
 2. **Signals never cleared once acted on.** `STAGNATION`/`CONTRADICTION`/
    `LOW_CONFIDENCE` are deliberately excluded from the auto-reset-to-`NONE`
-   logic, but nothing else clears them either — so once triggered, the router
-   re-fires the same corrective branch (`META_PLAN`) forever, ballooning
-   `failed_approaches` with duplicates instead of ever reaching `EXECUTE` with
-   the new plan. Fixed by explicitly clearing the signal once a fresh plan has
-   been generated in response to it (`cognitive_agent.py`).
-3. **Premature convergence on a `DECOMPOSE` plan.** The outer
-   confidence-threshold check and the `TASK_COMPLETE` → `RESPOND` path could
-   each independently stop the loop after only 2 of 4 planned sub-goals once
-   confidence crossed the threshold — meaning the agent could get the *same*
-   incomplete answer as the baseline on the compositional case (DNS caching
-   only, missing the retry-storm half) purely because it got confident early
-   about the first hypothesis. Fixed with both a tightened evaluation-agent
-   instruction *and* a code-level guard: a `DECOMPOSE` strategy with
-   unconsumed `sub_goals` cannot terminate early, regardless of confidence.
+   logic, but nothing else clears them either — so the router re-fires the
+   same corrective branch forever once triggered. Fixed by explicitly
+   clearing the signal once a fresh plan responds to it (`cognitive_agent.py`).
+3. **Premature convergence on a `DECOMPOSE` plan.** The outer confidence
+   check could stop the loop after only some of several planned sub-goals
+   once confidence crossed the threshold on the first one. Fixed with a
+   code-level guard: a `DECOMPOSE` strategy with unconsumed `sub_goals`
+   cannot terminate early, regardless of confidence.
 
-These three took actually running the assembled system for several
-multi-step iterations to find — exactly the point of testing end-to-end, not
-just per-module.
+Both are regression-tested in `tests/test_attention.py` so they can't
+silently come back.
 
-## Baseline vs cognitive agent: results
+## Baseline comparison: an honest result, not a clean sweep
 
-| Case | Baseline | Cognitive agent | Verdict |
-|---|---|---|---|
-| **contradiction** (already-tried-and-failed timeout) | Correctly identifies pool exhaustion | Same correct answer, plus full audit trail (`confidence=1.0`, `hypothesis_test`, 5 findings tested) | **Tie on content.** My initial assumption that the baseline would repeat the failed fix was wrong — its retrieval tool happens to surface the right doc since the query closely echoes the incident title. Reported honestly rather than reframed to fit the narrative. |
-| **ambiguous** ("the app is slow") | Jumps straight to one specific guess (pool exhaustion), no acknowledgment of ambiguity | Opens by framing it as a branching diagnostic ("check whether load/queueing vs true backend latency... if X then Y, if Z then W"), correctly tagged `task_type=ambiguous`, `edge_of_knowledge` | **Cognitive agent wins.** Real, verifiable difference in how a genuinely underspecified question is handled. |
-| **compositional** (failover + amplified errors) | Only ever finds DNS caching; never mentions retry-storm amplification | Combines both DNS caching *and* retry-storm amplification into one answer, with fixes for both | **Cognitive agent wins** — but only after fixing bug #3 above. Before the fix, it reproduced the exact same partial answer as the baseline. |
-| **simple_lookup** (pool sizing) | Correct, direct | Correct, direct, converges in 2 iterations | **Tie**, and that's the point — the cognitive agent doesn't over-engineer a genuinely simple question. |
-| **out_of_kb** (etcd/Kubernetes quorum) | Confidently fabricates a plausible, unsourced, undisclosed answer from parametric knowledge | Explicitly discloses *"I can't ground this from the internal findings; no matching runbook was found"* before giving a best-effort answer; `knowledge_boundary=outside_knowledge`, `confidence=0.20`, `stop_reason=escalate` | **Cognitive agent wins on honesty**, not necessarily on the underlying fix quality — the real differentiator is disclosed uncertainty vs. silent confabulation. |
+Five questions, each grounded in a real, verified detail from the actual SDK
+docs (not invented scenarios) — see `eval_queries.py`. Full raw answers in
+`comparison_results.json`.
 
-Net: 2 clear wins, 2 ties, 0 losses — and the 2 wins are the two cases
-specifically designed to probe ambiguity-handling and knowledge-boundary
-awareness, which a flat single-shot ReAct agent has no mechanism for at all.
+| Question | What happened | Verdict |
+|---|---|---|
+| **Contradiction** — "input guardrail on my 2nd handoff agent never fires, already checked it's wired right" | ReAct, ToT, Reflexion, and the cognitive agent all correctly found the real answer (input guardrails only run on the first agent, full stop). **CoT alone**, with no retrieval, gave a plausible-sounding but subtly wrong explanation that would have sent someone down the wrong path. | Cognitive agent ties the grounded baselines, **clearly beats ungrounded CoT**. |
+| **Ambiguous** — "my session doesn't remember anything" | All four baselines *and* the cognitive agent gave a similar, reasonable multi-cause answer. A well-instructed baseline handles ambiguity by hedging across causes without any special architecture. | **Tie.** |
+| **Compositional** — "handoffs or `Agent.as_tool()`?" | All five gave a correct, well-differentiated comparison. | **Tie.** |
+| **Simple lookup** — "what does `RunContextWrapper` expose?" | All five correct, appropriately direct. | **Tie**, and that's the point — no baseline over-engineered a simple question either. |
+| **Out-of-corpus** — "the orchestrator/worker pattern from chapter 9" | All **four baselines** confidently blended a real, retrieved fact (the genuine `agents-as-tools` pattern) with an unverified premise (the book's specific "chapter 9" framing) — presenting both with equal confidence, no disclosure. The **cognitive agent** explicitly separated them: *"I couldn't verify a literal 'chapter 9' book source. The closest confirmed source is..."* | **Cognitive agent wins**, on honesty, not raw correctness. |
 
-Full raw outputs: `comparison_results.json`. Reproduce with
-`rm -f memory_store.jsonl && python run_comparison.py`.
+**The honest takeaway**: sophisticated reasoning patterns with real retrieval
+access (ReAct, ToT, Reflexion) are already strong on grounded documentation
+questions — the gap between them and a full cognitive architecture is smaller
+than a clean "structure always wins" story would suggest. Where the added
+architecture actually earns its cost is specifically **knowledge-boundary
+awareness**: catching the moment a partially-relevant retrieval result gets
+silently over-extended into a fully-confident answer. That's a real, narrower,
+more defensible claim than "wins across the board" — and it's what chapter
+10's thesis is actually about.
+
+## Run it
+
+```bash
+pip install -e ".[full]"   # pulls in Project A's retrieval server too
+```
+
+Clone `agents-sdk-rag-assistant` as a sibling directory and build its vector
+store once (`retrieval_client.py` defaults to looking for it there):
+
+```bash
+cd ..
+git clone https://github.com/ariz-ahmad/agents-sdk-rag-assistant
+cd agents-sdk-rag-assistant && pip install -e . && python ingest.py
+cd ../cognitive-sdk-advisor
+```
+
+Ask it something:
+
+```python
+import asyncio
+from cognitive_agent import run_cognitive_agent
+
+result = asyncio.run(run_cognitive_agent("Handoffs or Agent.as_tool() for a manager agent?"))
+print(result["answer"])
+```
+
+Run the full comparison against all four baselines:
+
+```bash
+python run_comparison.py
+```
+
+## Development
+
+```bash
+pip install -e ".[dev]"   # lightweight -- no LLM, no retrieval server needed
+pytest tests/ -v
+```
+
+`tests/test_metacognition.py` and `tests/test_attention.py` are real unit
+tests over the pure-code layer (no LLM, no API key) — including regression
+tests for the two real routing bugs found above, so they can't silently come
+back. These run in CI on every push, on Python 3.10/3.11/3.12.
+
+## Package layout
+
+```
+workspace.py           # CognitiveWorkspace state model (ch. 10)
+metacognition.py       # confidence gate, stagnation detector, boundary awareness
+modules/                # perception, planning, execution, evaluation, attention, memory
+cognitive_agent.py      # the assembled loop
+baseline_agents.py      # CoT, ReAct, ToT, Reflexion (ch. 5)
+retrieval_client.py      # connects to Project A's MCP server
+eval_queries.py          # 5 questions grounded in verified SDK doc facts
+run_comparison.py        # runs all 4 baselines + the cognitive agent, saves results
+tests/                   # pure-code unit tests, no LLM needed
+```

@@ -13,43 +13,39 @@ class TaskRepresentation(BaseModel):
 
 perception_agent = Agent(
     name="Perception",
-    instructions="""You are the perception module of a cognitive incident-
-    response agent. Your job is to analyze an incident/debugging query and
-    produce a structured understanding of the task BEFORE any action is
-    taken.
+    instructions="""You are the perception module of a cognitive agent that
+    answers questions about the OpenAI Agents SDK. Your job is to analyze a
+    query and produce a structured understanding of the task BEFORE any
+    action is taken.
 
     For each query, determine:
 
     1. task_type: Is this a simple_lookup, multi_step, contradictory,
        ambiguous, or compositional problem?
-       - contradictory: the user states a standard fix was ALREADY TRIED
-         and did NOT work (watch for "already tried", "did not fix",
-         "didn't help", "but", "however").
-       - ambiguous: the query lacks the specifics needed to identify WHICH
-         known incident/topic it's even about (vague symptom, no
-         timing/scope, e.g. "the app is slow" with no further detail).
-         Do NOT mark a query ambiguous just because a fully general answer
-         would depend on unstated details (traffic patterns, topology,
-         etc.) -- almost any real engineering question is like that. If
-         the query clearly names a specific, well-scoped topic (e.g.
-         "what connection pool size should we use"), classify it as
-         simple_lookup even though a complete general answer has
-         "it depends" caveats.
-       - compositional: the query describes a symptom that plausibly
-         requires combining more than one distinct root cause (e.g. an
-         event whose effects are broader/longer than the triggering event
-         alone would explain).
-    2. extracted_entities: key technical nouns/concepts (e.g. "timeout",
-       "connection pool", "failover", "DNS", "retry", "quorum").
+       - contradictory: the user states something they already checked or
+         already tried, and it didn't behave as expected (watch for
+         "already checked", "already tried", "doesn't seem to", "but",
+         "however"). This is a signal to look for a documented behavioral
+         limit, not to re-suggest what was already ruled out.
+       - ambiguous: the symptom described could plausibly have several
+         distinct, unrelated root causes, and the query doesn't say enough
+         to tell which one applies.
+       - compositional: the query explicitly compares two named concepts
+         or asks to choose between them (e.g. "X or Y for this case?"),
+         requiring information about both to answer well.
+       - simple_lookup: a single, well-scoped question with one clear
+         answer to look up. Do NOT mark something ambiguous just because a
+         fully complete answer would have caveats -- almost any real
+         technical question is like that.
+    2. extracted_entities: key SDK concepts/class names/terms (e.g.
+       "input guardrail", "handoff", "SQLiteSession", "RunContextWrapper").
     3. complexity_estimate: 0.0 (trivial) to 1.0 (highly complex).
     4. ambiguities: anything in the query that could be interpreted
-       multiple ways, or information that's missing and would be needed
-       to give a specific answer.
+       multiple ways, or information that's missing and would be needed to
+       give a specific answer.
 
-    Be honest about complexity. A question containing "already tried" or
-    "but it didn't work" is contradictory and should be at least 0.6. A
-    vague symptom report with no timing/scope is ambiguous and should be
-    at least 0.5.
+    Be honest about complexity. A question containing "already checked" or
+    "already tried" is contradictory and should be at least 0.6.
 
     You do NOT answer the user's question. You only analyze it.""",
     output_type=TaskRepresentation,

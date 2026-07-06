@@ -1,0 +1,41 @@
+[project]
+name = "cognitive-sdk-advisor"
+version = "0.1.0"
+description = "A modular cognitive agent (perception/planning/execution/evaluation/attention/memory) with metacognitive safeguards, benchmarked against four classical reasoning patterns."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Ariz Ahmad" }]
+requires-python = ">=3.10"
+dependencies = [
+    "openai-agents",
+    "python-dotenv",
+    "pydantic",
+    "mcp>=1.0.0",
+]
+
+[project.optional-dependencies]
+# CI only needs this: the pure-code metacognition/attention tests don't
+# touch the LLM, the retrieval server, or memory MCP.
+dev = [
+    "pytest>=7.0.0",
+]
+# Everything needed to actually run the cognitive agent, the baselines, and
+# the full comparison -- an OpenAI key and Project A's retrieval server.
+full = [
+    "rag-retrieval-mcp @ git+https://github.com/ariz-ahmad/agents-sdk-rag-assistant",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = [
+    "workspace",
+    "metacognition",
+    "cognitive_agent",
+    "baseline_agents",
+    "retrieval_client",
+    "eval_queries",
+]
+packages = ["modules"]
